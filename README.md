@@ -1,65 +1,95 @@
-# Game of Life
+# magic-bytes-detector
 
-Implementación en Python del **Juego de la Vida de Conway**, un autómata celular:
-una grilla de celdas que viven o mueren según reglas locales simples, de las que
-emergen patrones complejos (osciladores, naves, vidas quietas) que nadie programó
-explícitamente.
+Detector de tipo de archivo por **magic bytes**, de línea de comandos y escrito en Python. Lee los primeros bytes de un archivo, identifica qué es **de verdad** y avisa si la extensión no coincide con el contenido.
 
-Corre en la terminal, animado, y lleva estadísticas de cada generación.
+Es un reto de código del roadmap de Python para ciberseguridad, sobre análisis forense. Usa el mismo principio que el comando `file` de Unix: no le cree al nombre del archivo, mira su firma.
 
-## Las reglas
+---
 
-En cada generación, para cada celda se cuentan sus **8 vecinas** (incluidas las
-diagonales). Reglas **B3/S23**:
+## ¿Por qué importa?
 
-| Estado actual | Vecinas vivas | Pasa a |
-|---|---|---|
-| Viva | menos de 2 | muere (soledad) |
-| Viva | 2 o 3 | sobrevive |
-| Viva | más de 3 | muere (sobrepoblación) |
-| Muerta | exactamente 3 | nace |
-| Muerta | cualquier otro | sigue muerta |
+La extensión es solo parte del nombre y cualquiera la puede cambiar. Un ejecutable renombrado a `foto.png` puede pasar un filtro que solo mira el nombre. Los primeros bytes de cada formato (su **firma** o *magic number*), en cambio, delatan qué es el archivo en realidad.
 
-- Celda viva: `█` · celda muerta: `.`
-- **Bordes muertos:** todo lo que cae fuera de la grilla cuenta como muerto.
+---
 
-## Cómo correrlo
+## Features
+
+- **Detección por firma** de 7 tipos: GIF (87a y 89a), PNG, JPEG, PDF, ELF, ZIP y EXE
+- **Alerta de extensión falsa**: avisa cuando la extensión no corresponde al tipo real
+- **Varias extensiones válidas por tipo**: `.jpg` y `.jpeg` para JPEG, por ejemplo
+- **Binarios sin extensión**: un ELF sin extensión (como `/usr/bin/ls`) no dispara alerta
+- **Lectura mínima**: lee solo 8 bytes, la firma más larga (PNG), así que no carga archivos grandes en memoria
+- **Muestra la firma en hex** para comprobarla a mano
+- Sin dependencias externas: solo la biblioteca estándar de Python
+
+---
+
+## Instalación
 
 ```bash
-python3 main.py
+git clone https://github.com/tu-usuario/magic-bytes-detector.git
+cd magic-bytes-detector
+python main.py -r <ruta-al-archivo>
 ```
 
-Se frena con **Ctrl+C**, y al salir muestra el mapa inicial contra el final.
+---
 
-## Parámetros
+## Uso
 
-Al principio del archivo:
-
-```python
-FILAS = 5
-COLUMNAS = 15
+```bash
+python main.py -r <ruta>
+python main.py --ruta <ruta>
 ```
 
-Cambialos para agrandar o achicar el tablero. El estado inicial se genera al azar
-(aproximadamente la mitad de las celdas vivas).
+### Ejemplo: archivo legítimo
 
-## Qué muestra
+```
+$ python main.py -r ~/Downloads/foto.jpg
+La extension del archivo: jpg
+EL archivo en hexadecimal: ffd8ffe000104a46
+El tipo de archivo: jpeg
+```
 
-En cada generación se imprime la grilla y un panel de estadísticas:
+### Ejemplo: ejecutable disfrazado de imagen
 
-- `start` — celdas vivas en el estado inicial.
-- `alive` — vivas en la generación actual.
-- `iterations` — generaciones transcurridas.
-- `born` — nacidas en esta generación.
-- `killed` — vivas que murieron en esta generación.
+```
+$ cp /usr/bin/ls trampa.png
+$ python main.py -r trampa.png
+La extension del archivo: png
+EL archivo en hexadecimal: 7f454c4602010100
+El tipo de archivo: elf
+ALERTA
+La extension (png) no corresponde al tipo (elf)
+```
 
-Cuando el tablero se **estabiliza** (una generación idéntica a la anterior, p. ej.
-una vida quieta), avisa en qué iteración dejó de cambiar.
+---
 
-## Detalle de implementación
+## Firmas soportadas
 
-- **Doble buffer:** cada generación se calcula sobre una grilla nueva y separada;
-  el tablero viejo no se toca hasta terminar la pasada. Esto evita que una celda
-  ya actualizada contamine el conteo de vecinas de las celdas que faltan.
-- **Vecindad por desplazamientos:** las 8 vecinas se recorren con una lista de
-  pares `(Δfila, Δcolumna)`; la posición `(0, 0)` (la celda misma) queda excluida.
+| Tipo | Firma (hex) | En ASCII | Extensiones válidas |
+|---|---|---|---|
+| PNG | `89 50 4E 47 0D 0A 1A 0A` | `\x89PNG\r\n\x1a\n` | `png` |
+| GIF | `47 49 46 38 37 61` / `47 49 46 38 39 61` | `GIF87a` / `GIF89a` | `gif` |
+| JPEG | `FF D8 FF` | — | `jpg`, `jpeg` |
+| PDF | `25 50 44 46` | `%PDF` | `pdf` |
+| ELF | `7F 45 4C 46` | `\x7fELF` | `elf`, sin extensión |
+| ZIP | `50 4B 03 04` | `PK\x03\x04` | `zip` |
+| EXE | `4D 5A` | `MZ` | `exe` |
+
+---
+
+## Cómo funciona
+
+1. Abre el archivo en modo binario (`"rb"`) y lee los primeros 8 bytes.
+2. Los pasa a hex y los compara **desde el principio** (`startswith`) contra cada firma.
+   Si buscara la firma en cualquier posición, podría matchear corrida medio byte: los bytes `04 D5 A0` dan `"04d5a0"`, que contiene `"4d5a"` (EXE).
+3. Saca la extensión con `pathlib.Path.suffix`, que toma el último punto del nombre del archivo y no de las carpetas.
+4. Si el tipo es conocido y la extensión no está entre las válidas para ese tipo, muestra la alerta. Si el tipo es desconocido, no alerta: no se puede decir que mienta.
+
+---
+
+## Limitaciones conocidas
+
+- Las extensiones distinguen mayúsculas: `FOTO.PNG` hoy da una falsa alarma.
+- `.docx`, `.xlsx`, `.jar` y `.apk` son ZIP por dentro, así que se detectan como `zip` y disparan alerta.
+- `MZ` (EXE) tiene solo 2 bytes y puede aparecer por casualidad al inicio de otros archivos.
